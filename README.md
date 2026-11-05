@@ -18,7 +18,7 @@ This repository is the umbrella. It reuses my other repositories instead of copy
 
 | Phase | State |
 |---|---|
-| P1 local | Built. Not yet verified end to end (see "Verification"). |
+| P1 local | Built and verified end to end on kind (see "Verification"). |
 | P2 to P5 | Not built. |
 
 ## Architecture (P1, runs on a laptop)
@@ -100,4 +100,12 @@ See the commit history and notes below for what has been run.
 
 - Verified: aiops unit tests, aiops container build, a manual webhook round trip against the
   running service, `terraform fmt` and `validate`, `helm template` of the values file.
-- Not yet verified: `local/up.sh` end to end, alert rules firing, the Grafana dashboard.
+- Verified end to end on kind (2026-11-05): `local/up.sh`, `local/misbehave.sh on`; Prometheus scrapes
+  demo-app and aiops; DemoHighErrorRate and DemoHighLatency fire; Alertmanager delivers them to aiops,
+  which folds 3 alerts into 1 incident (`INVESTIGATE_RECENT_CHANGE`); the "Open Ops Lab" dashboard loads.
+- Two bugs found by that run and fixed:
+  - Kubernetes injects `AIOPS_PORT=tcp://<ip>:8080` for a Service named `aiops`, which crashed the
+    server's port parsing. The listen port is now `AIOPS_LISTEN_PORT` and the Deployment sets
+    `enableServiceLinks: false`.
+  - Prometheus 3 refused to scrape demo-app because `/metrics` sent no `Content-Type`.
+- Not yet verified: PromQL thresholds under real traffic patterns, EKS (no plan/apply has been run).

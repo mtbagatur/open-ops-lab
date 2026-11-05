@@ -12,6 +12,7 @@ spec:
     metadata:
       labels: {app: aiops}
     spec:
+      enableServiceLinks: false   # no Docker-link style env vars (they clobbered AIOPS_PORT)
       containers:
         - name: aiops
           image: aiops:dev

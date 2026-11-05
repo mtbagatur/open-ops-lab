@@ -78,7 +78,8 @@ def make_handler(store: IncidentStore, provider: LLMProvider | None):
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     store = IncidentStore(window=float(os.environ.get("AIOPS_GROUP_WINDOW_SECONDS", "300")))
-    port = int(os.environ.get("AIOPS_PORT", "8080"))
+    # Not AIOPS_PORT: Kubernetes injects that as tcp://<ip>:<port> for a Service named "aiops".
+    port = int(os.environ.get("AIOPS_LISTEN_PORT", "8080"))
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, get_provider()))
     log.info("aiops listening on :%d", port)
     server.serve_forever()
