@@ -92,7 +92,7 @@ stop spend, so the intent is to destroy the stack after each session.
 cd aws/eks && terraform init -backend=false && terraform validate
 ```
 
-Cost notes: [docs/costs.md](docs/costs.md).
+Cost guardrails: nothing paid runs unattended. EKS and GPU sessions are created for a demo and destroyed after it, and an AWS Budgets alert is in place before any `apply`.
 
 ## Verification
 
