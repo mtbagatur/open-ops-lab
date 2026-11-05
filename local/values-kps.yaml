@@ -1,0 +1,51 @@
+# kube-prometheus-stack values for the local kind cluster (small, no persistence).
+fullnameOverride: kps
+
+# kind exposes none of these control-plane endpoints, so scraping them only creates noise.
+kubeEtcd: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeProxy: {enabled: false}
+
+prometheus:
+  prometheusSpec:
+    retention: 6h
+    resources:
+      requests: {cpu: 100m, memory: 400Mi}
+    # Pick up our ServiceMonitors/PrometheusRules without requiring the Helm release label.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: {cpu: 10m, memory: 50Mi}
+  config:
+    route:
+      receiver: "null"
+      group_by: [alertname, namespace]   # per-alert notifications, so grouping in aiops is visible
+      group_wait: 10s
+      group_interval: 30s
+      repeat_interval: 1h
+      routes:
+        - receiver: aiops
+          matchers: ['namespace="lab"']
+          continue: false
+    receivers:
+      - name: "null"
+      - name: aiops
+        webhook_configs:
+          - url: http://aiops.lab.svc:8080/webhook
+            send_resolved: true
+
+grafana:
+  adminPassword: admin   # local only
+  resources:
+    requests: {cpu: 50m, memory: 150Mi}
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+
+nodeExporter: {enabled: false}

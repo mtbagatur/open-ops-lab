@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aiops
+  namespace: lab
+  labels: {app: aiops}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: aiops}
+  template:
+    metadata:
+      labels: {app: aiops}
+    spec:
+      containers:
+        - name: aiops
+          image: aiops:dev
+          imagePullPolicy: IfNotPresent   # loaded into kind by up.sh
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: AIOPS_LLM_PROVIDER, value: "none"}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aiops
+  namespace: lab
+  labels: {app: aiops}
+spec:
+  selector: {app: aiops}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: aiops
+  namespace: lab
+spec:
+  selector:
+    matchLabels: {app: aiops}
+  endpoints:
+    - port: http
+      interval: 15s

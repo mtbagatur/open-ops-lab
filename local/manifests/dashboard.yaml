@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lab-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  lab.json: |
+    {
+      "title": "Open Ops Lab",
+      "uid": "open-ops-lab",
+      "schemaVersion": 39,
+      "time": {"from": "now-30m", "to": "now"},
+      "refresh": "10s",
+      "panels": [
+        {"id": 1, "type": "timeseries", "title": "demo-app request rate by code", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+         "targets": [{"expr": "sum by (code) (rate(http_requests_total{namespace=\"lab\", service=\"demo-app\"}[1m]))", "legendFormat": "{{code}}"}]},
+        {"id": 2, "type": "timeseries", "title": "demo-app p95 latency (s)", "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+         "targets": [{"expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace=\"lab\", service=\"demo-app\"}[1m])))", "legendFormat": "p95"}]},
+        {"id": 3, "type": "stat", "title": "Alerts received vs incidents", "gridPos": {"x": 0, "y": 8, "w": 12, "h": 6},
+         "targets": [{"expr": "alerts_received_total", "legendFormat": "alerts"}, {"expr": "incidents_total", "legendFormat": "incidents"}]},
+        {"id": 4, "type": "gauge", "title": "Noise reduction ratio (1 - incidents/alerts)", "gridPos": {"x": 12, "y": 8, "w": 12, "h": 6},
+         "fieldConfig": {"defaults": {"min": 0, "max": 1, "unit": "percentunit"}},
+         "targets": [{"expr": "1 - (incidents_total / alerts_received_total)"}]}
+      ]
+    }

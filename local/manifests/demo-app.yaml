@@ -1,0 +1,131 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lab
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: demo-app-code
+  namespace: lab
+data:
+  app.py: |
+    """Tiny demo service. Generates its own traffic and exposes Prometheus metrics.
+    ERROR_RATE (0..1) and LATENCY_MS are read on every request, so they can be
+    changed with `kubectl set env` (see local/misbehave.sh)."""
+    import os, random, threading, time, urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    BUCKETS = [0.05, 0.1, 0.25, 0.5, 1.0, 2.5]
+    lock = threading.Lock()
+    counts = {"200": 0, "500": 0}
+    hist = [0] * len(BUCKETS)
+    total_n, total_sum = 0, 0.0
+
+    def handle_work():
+        global total_n, total_sum
+        start = time.time()
+        time.sleep((float(os.environ.get("LATENCY_MS", "20")) + random.uniform(0, 20)) / 1000)
+        code = "500" if random.random() < float(os.environ.get("ERROR_RATE", "0")) else "200"
+        d = time.time() - start
+        with lock:
+            counts[code] += 1
+            total_n += 1
+            total_sum += d
+            for i, b in enumerate(BUCKETS):
+                if d <= b:
+                    hist[i] += 1
+        return int(code)
+
+    def metrics():
+        out = ["# TYPE http_requests_total counter"]
+        out += [f'http_requests_total{{code="{c}"}} {n}' for c, n in counts.items()]
+        out.append("# TYPE http_request_duration_seconds histogram")
+        for b, n in zip(BUCKETS, hist):
+            out.append(f'http_request_duration_seconds_bucket{{le="{b}"}} {n}')
+        out += [f'http_request_duration_seconds_bucket{{le="+Inf"}} {total_n}',
+                f"http_request_duration_seconds_sum {total_sum}",
+                f"http_request_duration_seconds_count {total_n}"]
+        return "\n".join(out) + "\n"
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/metrics":
+                body, code = metrics().encode(), 200
+            else:
+                code = handle_work()
+                body = b"ok\n" if code == 200 else b"error\n"
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, *a):
+            pass
+
+    def traffic():
+        while True:
+            try:
+                urllib.request.urlopen("http://127.0.0.1:8080/", timeout=10).read()
+            except Exception:
+                pass
+            time.sleep(0.1)
+
+    for _ in range(3):
+        threading.Thread(target=traffic, daemon=True).start()
+    ThreadingHTTPServer(("0.0.0.0", 8080), H).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-app
+  namespace: lab
+  labels: {app: demo-app}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: demo-app}
+  template:
+    metadata:
+      labels: {app: demo-app}
+    spec:
+      containers:
+        - name: app
+          image: python:3.12-alpine
+          command: ["python", "/code/app.py"]
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: ERROR_RATE, value: "0"}
+            - {name: LATENCY_MS, value: "20"}
+          readinessProbe:
+            tcpSocket: {port: http}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: code, mountPath: /code}
+      volumes:
+        - name: code
+          configMap: {name: demo-app-code}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-app
+  namespace: lab
+  labels: {app: demo-app}
+spec:
+  selector: {app: demo-app}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: demo-app
+  namespace: lab
+spec:
+  selector:
+    matchLabels: {app: demo-app}
+  endpoints:
+    - port: http
+      interval: 10s
+  targetLabels: [app]

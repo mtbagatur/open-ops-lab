@@ -1,0 +1,31 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: demo-app
+  namespace: lab
+spec:
+  groups:
+    - name: demo-app
+      rules:
+        - alert: DemoHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{namespace="lab", service="demo-app", code="500"}[1m]))
+              / sum(rate(http_requests_total{namespace="lab", service="demo-app"}[1m])) > 0.05
+          for: 30s
+          labels: {severity: critical, namespace: lab, service: demo-app}
+          annotations:
+            summary: "demo-app 5xx ratio above 5%"
+        - alert: DemoHighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(http_request_duration_seconds_bucket{namespace="lab", service="demo-app"}[1m]))) > 0.5
+          for: 30s
+          labels: {severity: warning, namespace: lab, service: demo-app}
+          annotations:
+            summary: "demo-app p95 latency above 500ms"
+        - alert: DemoAppDown
+          expr: absent(up{namespace="lab", service="demo-app"} == 1)
+          for: 30s
+          labels: {severity: critical, namespace: lab, service: demo-app}
+          annotations:
+            summary: "demo-app has no healthy scrape target"
