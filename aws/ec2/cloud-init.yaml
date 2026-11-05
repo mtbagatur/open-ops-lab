@@ -1,0 +1,26 @@
+#cloud-config
+# Base host: k3s (no Traefik; Caddy terminates TLS), Docker only for building the aiops image.
+package_update: true
+packages: [caddy, docker.io, rsync]
+
+write_files:
+  - path: /etc/caddy/Caddyfile
+    content: |
+%{ if grafana_domain != "" ~}
+      ${grafana_domain} {
+        reverse_proxy 127.0.0.1:30300
+      }
+%{ else ~}
+      :80 {
+        respond "open-ops-lab: nothing public yet" 200
+      }
+%{ endif ~}
+
+runcmd:
+  # 2 GiB RAM is tight for k3s + Prometheus; swap absorbs spikes instead of OOM kills.
+  - fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  - echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  - curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="--disable traefik --write-kubeconfig-mode 644" sh -
+  - snap install helm --classic
+  - usermod -aG docker ubuntu
+  - systemctl restart caddy

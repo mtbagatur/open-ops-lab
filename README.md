@@ -19,7 +19,8 @@ This repository is the umbrella. It reuses my other repositories instead of copy
 | Phase | State |
 |---|---|
 | P1 local | Built and verified end to end on kind (see "Verification"). |
-| P2 to P5 | Not built. |
+| P2 always on | Running on AWS EC2 since 2026-11-05: **https://grafana.tahabagatur.com** (read-only). Verified end to end. |
+| P3 to P5 | Not built. |
 
 ## Architecture (P1, runs on a laptop)
 
@@ -36,12 +37,37 @@ flowchart LR
   you -->|port-forward| graf
 ```
 
+## Architecture (P2, always on in AWS)
+
+```mermaid
+flowchart LR
+  user([visitor]) -->|HTTPS| caddy
+  subgraph aws["AWS eu-north-1 (Terraform: aws/ec2)"]
+    subgraph ec2["EC2 t4g.small, Ubuntu 24.04, encrypted gp3"]
+      caddy["Caddy\n(Let's Encrypt TLS)"] -->|127.0.0.1:30300| graf
+      subgraph k3s["k3s single node"]
+        app[demo-app] -->|/metrics| prom[Prometheus]
+        prom -->|rules| am[Alertmanager]
+        am -->|webhook| aiops
+        aiops -->|/metrics| prom
+        ne[node-exporter] --> prom
+        prom --> graf["Grafana\n(anonymous Viewer)"]
+      end
+    end
+    sg["Security group:\n22 from one /32, 80/443 open"]
+  end
+  dns["Cloudflare DNS\n(grafana A record, DNS only)"] -.-> caddy
+```
+
+Only Grafana is public, as an anonymous read-only Viewer. Prometheus, Alertmanager, aiops
+and the Kubernetes API listen inside the host; admin access is an SSH tunnel.
+
 ## Roadmap
 
 1. **P1 local** (`local/`, `aiops/`): kind, kube-prometheus-stack, a demo app that can be
    made to fail, alert rules, and the `aiops` webhook service.
-2. **P2 always-on VPS**: a small server exposing only Grafana (read-only, anonymous viewer)
-   and a status page behind Caddy with TLS. Prometheus and Alertmanager are never exposed.
+2. **P2 always on** (`aws/ec2/`): one EC2 host with k3s, exposing only read-only Grafana
+   behind Caddy with TLS. Prometheus and Alertmanager are never exposed. Done.
 3. **P3 AWS EKS** (`aws/eks/`, skeleton only): VPC and EKS via Terraform, created and
    destroyed per session, with an AWS Budgets alert.
 4. **P4 hourly GPU experiments**: model serving, load test (reusing `llm-serving-loadlab`),
@@ -64,6 +90,29 @@ local/down.sh
 `up.sh` uses its own cluster name (`open-ops-lab`) and does not touch other kind clusters.
 kind nodes need enough inotify instances (`fs.inotify.max_user_instances`); with many
 clusters on one host you may need to raise it.
+
+## Run P2 on AWS
+
+Requires Terraform and AWS credentials (I use `aws login`, which issues short-lived credentials;
+Terraform gets them via `aws configure export-credentials --format env`).
+
+```bash
+cd aws/ec2
+echo 'ssh_allowed_cidrs = ["<your-ip>/32"]' > terraform.tfvars    # add grafana_domain once DNS exists
+terraform init && terraform apply
+./deploy.sh                      # rsync repo, build aiops into k3s, apply stack + lab manifests
+ssh -L 3000:127.0.0.1:30300 ubuntu@<ip>    # admin Grafana; password is in ~/.grafana-admin on the host
+```
+
+The stack in `aws/ec2/stack/` is plain Prometheus, Alertmanager, Grafana and node-exporter
+manifests. `deploy.sh` turns `local/manifests/rules.yaml` (a PrometheusRule) into a plain rule
+file and drops the ServiceMonitors, so the alert rules and dashboard are the same as in P1.
+
+Why not kube-prometheus-stack here: the AWS Free plan allows only small instance types, and
+on a 2 GiB t4g.small the full chart (operator, kube-state-metrics, Grafana sidecars) pushed the
+node into swap: about 73% iowait, CoreDNS and the operator restarting 15+ times, Helm timing
+out. I replaced the host (`terraform apply -replace`) and moved to the lighter manifests;
+the node now runs with about 700 MiB available and almost no swap in use.
 
 ## aiops
 
@@ -92,7 +141,9 @@ stop spend, so the intent is to destroy the stack after each session.
 cd aws/eks && terraform init -backend=false && terraform validate
 ```
 
-Cost guardrails: nothing paid runs unattended. EKS and GPU sessions are created for a demo and destroyed after it, and an AWS Budgets alert is in place before any `apply`.
+Cost guardrails: the always-on part is a single t4g.small with an AWS Budgets alert. EKS and
+GPU sessions are created for a demo and destroyed after it, and nothing else paid runs
+unattended.
 
 ## Verification
 
@@ -108,4 +159,8 @@ See the commit history and notes below for what has been run.
     server's port parsing. The listen port is now `AIOPS_LISTEN_PORT` and the Deployment sets
     `enableServiceLinks: false`.
   - Prometheus 3 refused to scrape demo-app because `/metrics` sent no `Content-Type`.
+- Verified end to end on AWS EC2 (2026-11-05): Prometheus scrapes demo-app, aiops, node-exporter
+  and itself; all three rules load; `local/misbehave.sh on` fires DemoHighLatency and
+  DemoHighErrorRate; Alertmanager delivers both to aiops, which folds them into 1 incident
+  (`INVESTIGATE_RECENT_CHANGE`); Grafana answers over HTTPS with a valid certificate.
 - Not yet verified: PromQL thresholds under real traffic patterns, EKS (no plan/apply has been run).

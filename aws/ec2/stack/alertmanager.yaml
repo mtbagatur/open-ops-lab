@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: alertmanager-config, namespace: monitoring}
+data:
+  alertmanager.yml: |
+    route:
+      receiver: "null"
+      group_by: [alertname, namespace]   # per-alert notifications, so grouping in aiops is visible
+      group_wait: 10s
+      group_interval: 30s
+      repeat_interval: 1h
+      routes:
+        - receiver: aiops
+          matchers: ['namespace="lab"']
+    receivers:
+      - name: "null"
+      - name: aiops
+        webhook_configs:
+          - url: http://aiops.lab.svc:8080/webhook
+            send_resolved: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: alertmanager, namespace: monitoring, labels: {app: alertmanager}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: alertmanager}}
+  template:
+    metadata: {labels: {app: alertmanager}}
+    spec:
+      containers:
+        - name: alertmanager
+          image: prom/alertmanager:v0.28.1
+          args: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager]
+          ports: [{name: http, containerPort: 9093}]
+          resources:
+            requests: {cpu: 10m, memory: 30Mi}
+            limits: {memory: 100Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/alertmanager}
+            - {name: data, mountPath: /alertmanager}
+      volumes:
+        - {name: config, configMap: {name: alertmanager-config}}
+        - {name: data, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: alertmanager, namespace: monitoring}
+spec:
+  selector: {app: alertmanager}
+  ports: [{name: http, port: 9093, targetPort: http}]

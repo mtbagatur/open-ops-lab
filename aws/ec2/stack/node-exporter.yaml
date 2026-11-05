@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: node-exporter, namespace: monitoring, labels: {app: node-exporter}}
+spec:
+  selector: {matchLabels: {app: node-exporter}}
+  template:
+    metadata: {labels: {app: node-exporter}}
+    spec:
+      hostPID: true
+      containers:
+        - name: node-exporter
+          image: prom/node-exporter:v1.9.1
+          args: [--path.rootfs=/host]
+          ports: [{name: http, containerPort: 9100}]
+          resources:
+            requests: {cpu: 10m, memory: 20Mi}
+            limits: {memory: 60Mi}
+          volumeMounts: [{name: root, mountPath: /host, readOnly: true, mountPropagation: HostToContainer}]
+      volumes: [{name: root, hostPath: {path: /}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: node-exporter, namespace: monitoring}
+spec:
+  selector: {app: node-exporter}
+  ports: [{name: http, port: 9100, targetPort: http}]
