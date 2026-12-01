@@ -164,3 +164,40 @@ See the commit history and notes below for what has been run.
   DemoHighErrorRate; Alertmanager delivers both to aiops, which folds them into 1 incident
   (`INVESTIGATE_RECENT_CHANGE`); Grafana answers over HTTPS with a valid certificate.
 - Not yet verified: PromQL thresholds under real traffic patterns, EKS (no plan/apply has been run).
+
+## Read-only MCP server
+
+`mcp/` contains a small Model Context Protocol server for querying the public lab metrics. It exposes two tools: `instant_query` and `range_query`. Both send PromQL requests to the Prometheus read API; there are no write, configuration, alert-management, or admin routes.
+
+The server is read-only by design: its only HTTP operation is `GET` to the `query` or `query_range` API path, and the tool registry contains only those two query tools. Queries are capped at 500 characters; range requests are limited to six hours with a 15-second minimum step. PromQL is treated as untrusted input, and returned metrics are data, not instructions. The MCP server does not add credentials or expose the host filesystem.
+
+### Setup
+
+Requires Python 3.10 or newer. Install the MCP SDK and run the server from a clone:
+
+```sh
+python -m venv .venv
+. .venv/bin/activate
+pip install -r mcp/requirements.txt
+python mcp/server.py
+```
+
+Set `OPSLAB_PROMETHEUS_URL` to the HTTPS Prometheus API base URL when it differs from the public lab default. The default uses the lab's public Grafana Prometheus proxy.
+
+Claude Code:
+
+```sh
+claude mcp add --transport stdio open-ops-lab -- python /absolute/path/open-ops-lab/mcp/server.py
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.open_ops_lab]
+command = "python"
+args = ["/absolute/path/open-ops-lab/mcp/server.py"]
+```
+
+### Security model and limits
+
+This server grants an agent access to a narrow, public metrics view. It has no credentials, does not accept arbitrary HTTP paths, and cannot call Prometheus endpoints for writes or administration. The target URL must use HTTPS. Query length, range duration, and resolution have hard limits, and the response is capped at 100 series. Access to public metrics can still reveal operational details; do not use this server against private or production telemetry. The public lab endpoint and anonymous access are external dependencies and may change.
