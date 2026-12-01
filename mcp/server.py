@@ -8,7 +8,6 @@ import time
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-DEFAULT_PROMETHEUS_URL = "https://grafana.tahabagatur.com"
 MAX_QUERY_LENGTH = 500
 MAX_RANGE_MINUTES = 360
 MAX_STEP_SECONDS = 3600
@@ -26,7 +25,9 @@ def validate_query(query: str) -> str:
 
 
 def _get(path: str, params: dict[str, str] | None = None) -> dict:
-    base = os.environ.get("OPSLAB_PROMETHEUS_URL", DEFAULT_PROMETHEUS_URL).rstrip("/")
+    base = os.environ.get("OPSLAB_GRAFANA_URL", "").rstrip("/")
+    if not base:
+        raise ValueError("OPSLAB_GRAFANA_URL must be set")
     if not base.startswith("https://"):
         raise ValueError("Prometheus URL must use HTTPS")
     url = f"{base}/{path}" + (f"?{urlencode(params)}" if params else "")
@@ -38,12 +39,6 @@ def _get(path: str, params: dict[str, str] | None = None) -> dict:
 def _prometheus_get(path: str, params: dict[str, str]) -> dict:
     if path not in {"query", "query_range"}:
         raise ValueError("API route is not allowed")
-    base = os.environ.get("OPSLAB_PROMETHEUS_URL", DEFAULT_PROMETHEUS_URL).rstrip("/")
-    if not base.startswith("https://"):
-        raise ValueError("Prometheus URL must use HTTPS")
-    # A direct Prometheus base can be supplied; the default is the public Grafana proxy.
-    if base != DEFAULT_PROMETHEUS_URL:
-        return _get(f"api/v1/{path}", params)
     datasources = _get("api/datasources")
     uid = next(d["uid"] for d in datasources if d.get("type") == "prometheus")
     return _get(f"api/datasources/proxy/uid/{uid}/api/v1/{path}", params)

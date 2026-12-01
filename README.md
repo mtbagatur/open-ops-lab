@@ -19,7 +19,7 @@ This repository is the umbrella. It reuses my other repositories instead of copy
 | Phase | State |
 |---|---|
 | P1 local | Built and verified end to end on kind (see "Verification"). |
-| P2 always on | Running on AWS EC2 since 2026-11-05: **https://grafana.tahabagatur.com** (read-only). Verified end to end. |
+| P2 always on | Running on AWS EC2 since 2026-11-05: public Grafana endpoint (read-only). Verified end to end. |
 | P3 to P5 | Not built. |
 
 ## Architecture (P1, runs on a laptop)
@@ -182,7 +182,7 @@ pip install -r mcp/requirements.txt
 python mcp/server.py
 ```
 
-Set `OPSLAB_PROMETHEUS_URL` to the HTTPS Prometheus API base URL when it differs from the public lab default. The default uses the lab's public Grafana Prometheus proxy.
+Set `OPSLAB_GRAFANA_URL` to the public lab Grafana base URL, for example `https://grafana.example.com`. The server discovers its Prometheus datasource and uses its read-only query proxy.
 
 Claude Code:
 
