@@ -1,43 +1,8 @@
 # Open Ops Lab
 
-A small, public ops lab that shows DevOps and MLOps work running rather than described:
-Kubernetes, Helm, Prometheus/Grafana, Terraform, and an alert-handling service with an
-explicit security design. It is also the place where I get hands-on AWS experience.
+An always-on Kubernetes monitoring lab on AWS where a demo app can be made to fail, alerts fire, and a small service folds them into incidents.
 
-This repository is the umbrella. It reuses my other repositories instead of copying them:
-
-| Repo | Used for |
-|---|---|
-| `platform-lab` | kind + Terraform + GHCR deploy pattern, Terraform-driven rollback script, an Azure ACR module. The demo app here follows its build/deploy approach in spirit. |
-| `llm-serving-loadlab` | LLM serving load tests (TTFT, latency, tokens/s). Planned basis for the P4 experiments. |
-| `llm-prod-readiness-kit`, `redteam-check` | LLM tracing/eval/safety and red-team checks; relevant to how `aiops` treats untrusted text. |
-| `gcp-mlops-capstone` | End-to-end MLOps on GCP, for comparison with the AWS track. |
-| `devops-mlops-labs` | Break-fix troubleshooting labs. |
-
-## Status
-
-| Phase | State |
-|---|---|
-| P1 local | Built and verified end to end on kind (see "Verification"). |
-| P2 always on | Running on AWS EC2 since 2026-11-05: public Grafana endpoint (read-only). Verified end to end. |
-| P3 to P5 | Not built. |
-
-## Architecture (P1, runs on a laptop)
-
-```mermaid
-flowchart LR
-  subgraph kind["kind cluster: open-ops-lab"]
-    app["demo-app\n(ERROR_RATE / LATENCY_MS flags)"] -->|/metrics| prom[Prometheus]
-    prom -->|PrometheusRules| am[Alertmanager]
-    am -->|webhook| aiops["aiops\n(groups alerts, suggests)"]
-    aiops -->|/metrics| prom
-    prom --> graf[Grafana]
-  end
-  you([you]) -->|local/misbehave.sh on| app
-  you -->|port-forward| graf
-```
-
-## Architecture (P2, always on in AWS)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ```mermaid
 flowchart LR
@@ -59,8 +24,60 @@ flowchart LR
   dns["Cloudflare DNS\n(grafana A record, DNS only)"] -.-> caddy
 ```
 
-Only Grafana is public, as an anonymous read-only Viewer. Prometheus, Alertmanager, aiops
-and the Kubernetes API listen inside the host; admin access is an SSH tunnel.
+P2 as it runs on AWS. Only Grafana is public, as an anonymous read-only Viewer. Prometheus, Alertmanager, aiops and the Kubernetes API listen inside the host; admin access is an SSH tunnel.
+
+| | |
+|---|---|
+| **What it solves** | Shows DevOps/MLOps work running instead of described: Kubernetes, Prometheus/Grafana, Terraform, and alert handling with an explicit security design. |
+| **How** | Terraform creates one EC2 host (eu-north-1) running k3s with Prometheus, Alertmanager, Grafana, node-exporter, a demo app and the `aiops` webhook service. Caddy serves Grafana over TLS. The same stack runs locally on kind. |
+| **Why this way** | One small host, only read-only Grafana public, same alert rules local and in the cloud. See [Why this way](#why-this-way). |
+| **Cost** | One `t4g.small` (2 GiB, Graviton) with a 30 GB encrypted gp3 volume, chosen to fit the AWS Free plan. EKS and GPU sessions are meant to be created and destroyed per session; the EKS skeleton includes an AWS Budgets notification. |
+| **Tests** | 24 unit tests, all passing when run on 2026-12-24: 14 in `aiops/tests`, 10 in `mcp/tests`. No CI workflow. |
+| **Security** | Only Grafana is public, as an anonymous Viewer. Prometheus, Alertmanager, aiops and the Kubernetes API stay inside the host; SSH is limited to one /32. `aiops` treats alert text as untrusted and never executes anything. The MCP server is read-only (`GET` on two Prometheus query paths), carries no credentials and caps query size. |
+| **Limits** | PromQL thresholds are not verified under real traffic. P3 (EKS) is validated only, never planned or applied; P4 and P5 are not built. |
+
+## Why this way
+
+- **Plain manifests instead of kube-prometheus-stack on AWS.** On a 2 GiB host the full chart pushed the node into swap (about 73% iowait, restarts, Helm timeouts). The lighter manifests leave about 700 MiB free. Details under "Run P2 on AWS".
+- **Same rules in both places.** `deploy.sh` converts the PrometheusRule from `local/manifests/rules.yaml` into a plain rule file, so alerts and the dashboard match between kind and EC2.
+- **Small public surface.** Caddy proxies only Grafana; everything else listens on the host and admin access is an SSH tunnel.
+- **Deterministic first, LLM optional.** The default `aiops` summariser is rule-based and works offline. An LLM provider hook exists but cannot change the recommended action.
+- **Disposable expensive parts.** The always-on piece is one small instance; EKS is Terraform that is meant to be destroyed after each session.
+
+## About this repo
+
+This repository is the umbrella. It reuses my other repositories instead of copying them:
+
+| Repo | Used for |
+|---|---|
+| `platform-lab` | kind + Terraform + GHCR deploy pattern, Terraform-driven rollback script, an Azure ACR module. The demo app here follows its build/deploy approach in spirit. |
+| `llm-serving-loadlab` | LLM serving load tests (TTFT, latency, tokens/s). Planned basis for the P4 experiments. |
+| `llm-prod-readiness-kit`, `redteam-check` | LLM tracing/eval/safety and red-team checks; relevant to how `aiops` treats untrusted text. |
+| `gcp-mlops-capstone` | End-to-end MLOps on GCP, for comparison with the AWS track. |
+| `devops-mlops-labs` | Break-fix troubleshooting labs. |
+
+## Status
+
+| Phase | State |
+|---|---|
+| P1 local | Built and verified end to end on kind (see "Verification"). |
+| P2 always on | Running on AWS EC2 since 2026-11-05: public Grafana endpoint (read-only). Verified end to end. Diagram at the top. |
+| P3 to P5 | Not built. |
+
+## Architecture (P1, runs on a laptop)
+
+```mermaid
+flowchart LR
+  subgraph kind["kind cluster: open-ops-lab"]
+    app["demo-app\n(ERROR_RATE / LATENCY_MS flags)"] -->|/metrics| prom[Prometheus]
+    prom -->|PrometheusRules| am[Alertmanager]
+    am -->|webhook| aiops["aiops\n(groups alerts, suggests)"]
+    aiops -->|/metrics| prom
+    prom --> graf[Grafana]
+  end
+  you([you]) -->|local/misbehave.sh on| app
+  you -->|port-forward| graf
+```
 
 ## Roadmap
 
@@ -127,7 +144,8 @@ the Grafana panel "Noise reduction ratio" is `1 - incidents_total / alerts_recei
   recommended action. See [aiops/SECURITY.md](aiops/SECURITY.md).
 
 ```bash
-cd aiops && python -m venv .venv && .venv/bin/pip install pytest && .venv/bin/pytest
+cd aiops && python -m venv .venv && .venv/bin/pip install pytest && .venv/bin/pytest   # 14 tests
+cd mcp && pip install -r requirements-dev.txt && pytest tests                          # 10 tests, run from mcp/
 ```
 
 ## AWS skeleton
