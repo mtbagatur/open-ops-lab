@@ -2,6 +2,7 @@
 
 An always-on Kubernetes monitoring lab on AWS where a demo app can be made to fail, alerts fire, and a small service folds them into incidents.
 
+[![CI](https://github.com/mtbagatur/open-ops-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mtbagatur/open-ops-lab/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ```mermaid
@@ -26,13 +27,17 @@ flowchart LR
 
 P2 as it runs on AWS. Only Grafana is public, as an anonymous read-only Viewer. Prometheus, Alertmanager, aiops and the Kubernetes API listen inside the host; admin access is an SSH tunnel.
 
+![Open Ops Lab Grafana dashboard: demo-app request rate and p95 latency, alerts received vs incidents, noise reduction ratio](docs/grafana-2026-12-24.png)
+
+The public "Open Ops Lab" dashboard on the AWS host, captured 2026-12-24 as the anonymous Viewer (last 24 hours). aiops has received 4 alerts and folded them into 1 incident.
+
 | | |
 |---|---|
 | **What it solves** | Shows DevOps/MLOps work running instead of described: Kubernetes, Prometheus/Grafana, Terraform, and alert handling with an explicit security design. |
 | **How** | Terraform creates one EC2 host (eu-north-1) running k3s with Prometheus, Alertmanager, Grafana, node-exporter, a demo app and the `aiops` webhook service. Caddy serves Grafana over TLS. The same stack runs locally on kind. |
 | **Why this way** | One small host, only read-only Grafana public, same alert rules local and in the cloud. See [Why this way](#why-this-way). |
 | **Cost** | One `t4g.small` (2 GiB, Graviton) with a 30 GB encrypted gp3 volume, chosen to fit the AWS Free plan. EKS and GPU sessions are meant to be created and destroyed per session; the EKS skeleton includes an AWS Budgets notification. |
-| **Tests** | 24 unit tests, all passing when run on 2026-12-24: 14 in `aiops/tests`, 10 in `mcp/tests`. No CI workflow. |
+| **Tests** | 24 unit tests, all passing when run on 2026-12-24: 14 in `aiops/tests`, 10 in `mcp/tests`. GitHub Actions runs both suites on every push to `main` and on pull requests ([ci.yml](.github/workflows/ci.yml)). |
 | **Security** | Only Grafana is public, as an anonymous Viewer. Prometheus, Alertmanager, aiops and the Kubernetes API stay inside the host; SSH is limited to one /32. `aiops` treats alert text as untrusted and never executes anything. The MCP server is read-only (`GET` on two Prometheus query paths), carries no credentials and caps query size. |
 | **Limits** | PromQL thresholds are not verified under real traffic. P3 (EKS) is validated only, never planned or applied; P4 and P5 are not built. |
 
@@ -145,7 +150,7 @@ the Grafana panel "Noise reduction ratio" is `1 - incidents_total / alerts_recei
 
 ```bash
 cd aiops && python -m venv .venv && .venv/bin/pip install pytest && .venv/bin/pytest   # 14 tests
-cd mcp && pip install -r requirements-dev.txt && pytest tests                          # 10 tests, run from mcp/
+cd mcp && pip install -r requirements-dev.txt && python -m pytest tests                # 10 tests, run from mcp/
 ```
 
 ## AWS skeleton
