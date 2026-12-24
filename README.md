@@ -1,9 +1,70 @@
 # Open Ops Lab
 
-An always-on Kubernetes monitoring lab on AWS where a demo app can be made to fail, alerts fire, and a small service folds them into incidents.
+**A Kubernetes monitoring lab on AWS: break the demo app, watch alerts fire, see them folded into incidents.**
+
+[Write-up (Turkish)](https://medium.com/p/53ed2267b650) · [Install](#try-p1) · [Docs](#read-only-mcp-server) · [Issues](https://github.com/mtbagatur/open-ops-lab/issues)
 
 [![CI](https://github.com/mtbagatur/open-ops-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mtbagatur/open-ops-lab/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+![Open Ops Lab Grafana dashboard: demo-app request rate and p95 latency, alerts received vs incidents, noise reduction ratio](docs/grafana-2026-12-24.png)
+
+Public dashboard on the AWS host, 2026-12-24, last 24 hours: aiops received 4 alerts and folded them into 1 incident.
+
+| | |
+|---|---|
+| **What it solves** | Shows DevOps/MLOps work running instead of described: Kubernetes, Prometheus/Grafana, Terraform, and alert handling with an explicit security design. |
+| **How** | Terraform creates one EC2 host (eu-north-1) running k3s with Prometheus, Alertmanager, Grafana, node-exporter, a demo app and the `aiops` webhook service. Caddy serves Grafana over TLS. The same stack runs locally on kind. |
+| **Why this way** | One small host, only read-only Grafana public, same alert rules local and in the cloud. See [Why this way](#why-this-way). |
+| **Cost** | One `t4g.small` (2 GiB, Graviton) with a 30 GB encrypted gp3 volume, chosen to fit the AWS Free plan. EKS and GPU sessions are meant to be created and destroyed per session; the EKS skeleton includes an AWS Budgets notification. |
+| **Tests** | 24 unit tests, all passing when run on 2026-12-24: 14 in `aiops/tests`, 10 in `mcp/tests`. GitHub Actions runs both suites on every push to `main` and on pull requests ([ci.yml](.github/workflows/ci.yml)). |
+| **Security** | Only Grafana is public, as an anonymous Viewer. Prometheus, Alertmanager, aiops and the Kubernetes API stay inside the host; SSH is limited to one /32. `aiops` treats alert text as untrusted and never executes anything. The MCP server is read-only (`GET` on two Prometheus query paths), carries no credentials and caps query size. |
+| **Limits** | PromQL thresholds are not verified under real traffic. P3 (EKS) is validated only, never planned or applied; P4 and P5 are not built. |
+
+## Why this way
+
+- **Plain manifests instead of kube-prometheus-stack on AWS.** On a 2 GiB host the full chart pushed the node into swap (about 73% iowait, restarts, Helm timeouts). The lighter manifests leave over 500 MiB free (576 MiB available on 2026-12-24). Details under "Run P2 on AWS".
+- **Same rules in both places.** `deploy.sh` converts the PrometheusRule from `local/manifests/rules.yaml` into a plain rule file, so alerts and the dashboard match between kind and EC2.
+- **Small public surface.** Caddy proxies only Grafana; everything else listens on the host and admin access is an SSH tunnel.
+- **Deterministic first, LLM optional.** The default `aiops` summariser is rule-based and works offline. An LLM provider hook exists but cannot change the recommended action.
+- **Disposable expensive parts.** The always-on piece is one small instance; EKS is Terraform that is meant to be destroyed after each session.
+
+## What you can ask
+
+Questions put to the read-only MCP server in `mcp/` against the live AWS lab on 2026-12-24 (02:07 UTC). Each answer is the tool's real result, trimmed.
+
+| Question | Tool call | Answer |
+|---|---|---|
+| Is the lab healthy? | `instant_query("up")` | 4 of 4 scrape targets up: `aiops`, `demo-app`, `node`, `prometheus`. |
+| Which alerts are firing? | `instant_query('ALERTS{alertstate="firing"}')` | Empty result: none. `max_over_time(...[6h])` is also empty, so nothing fired in the last 6 hours. |
+| What's demo-app p95 latency? | `instant_query('histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace="lab"}[5m])))')` | `0.0475` s (47.5 ms). The alert threshold is 500 ms. |
+| Has p95 moved in the last 6 hours? | `range_query(<same query>, minutes=360, step_seconds=300)` | 73 points, all 47.5 ms. |
+| How much traffic, how many errors? | `instant_query('sum by (code) (rate(http_requests_total{namespace="lab"}[5m]))')` | About 22.7 req/s with code `200`, `0` with code `500`. |
+| How much noise does aiops remove? | `instant_query("1 - (incidents_total / alerts_received_total)")` | `0.75`: 4 alerts received, 1 incident. |
+| Which pod restarted most? | `instant_query("topk(5, kube_pod_container_status_restarts_total)")` | Empty result. The AWS stack has no kube-state-metrics, so pod restart counts are not collected. `changes(process_start_time_seconds[6h])` returns `0` for Prometheus and node-exporter. |
+| Can it dump every series? | `instant_query("{}")` | Refused before any request: `unbounded metric selectors are not allowed`. |
+
+## About this repo
+
+This repository is the umbrella. It reuses my other repositories instead of copying them:
+
+| Repo | Used for |
+|---|---|
+| `platform-lab` | kind + Terraform + GHCR deploy pattern, Terraform-driven rollback script, an Azure ACR module. The demo app here follows its build/deploy approach in spirit. |
+| `llm-serving-loadlab` | LLM serving load tests (TTFT, latency, tokens/s). Planned basis for the P4 experiments. |
+| `llm-prod-readiness-kit`, `redteam-check` | LLM tracing/eval/safety and red-team checks; relevant to how `aiops` treats untrusted text. |
+| `gcp-mlops-capstone` | End-to-end MLOps on GCP, for comparison with the AWS track. |
+| `devops-mlops-labs` | Break-fix troubleshooting labs. |
+
+## Status
+
+| Phase | State |
+|---|---|
+| P1 local | Built and verified end to end on kind (see "Verification"). |
+| P2 always on | Running on AWS EC2 since 2026-11-05: public Grafana endpoint (read-only). Verified end to end. See [Architecture (P2, on AWS)](#architecture-p2-on-aws). |
+| P3 to P5 | Not built. |
+
+## Architecture (P2, on AWS)
 
 ```mermaid
 flowchart LR
@@ -26,48 +87,6 @@ flowchart LR
 ```
 
 P2 as it runs on AWS. Only Grafana is public, as an anonymous read-only Viewer. Prometheus, Alertmanager, aiops and the Kubernetes API listen inside the host; admin access is an SSH tunnel.
-
-![Open Ops Lab Grafana dashboard: demo-app request rate and p95 latency, alerts received vs incidents, noise reduction ratio](docs/grafana-2026-12-24.png)
-
-The public "Open Ops Lab" dashboard on the AWS host, captured 2026-12-24 as the anonymous Viewer (last 24 hours). aiops has received 4 alerts and folded them into 1 incident.
-
-| | |
-|---|---|
-| **What it solves** | Shows DevOps/MLOps work running instead of described: Kubernetes, Prometheus/Grafana, Terraform, and alert handling with an explicit security design. |
-| **How** | Terraform creates one EC2 host (eu-north-1) running k3s with Prometheus, Alertmanager, Grafana, node-exporter, a demo app and the `aiops` webhook service. Caddy serves Grafana over TLS. The same stack runs locally on kind. |
-| **Why this way** | One small host, only read-only Grafana public, same alert rules local and in the cloud. See [Why this way](#why-this-way). |
-| **Cost** | One `t4g.small` (2 GiB, Graviton) with a 30 GB encrypted gp3 volume, chosen to fit the AWS Free plan. EKS and GPU sessions are meant to be created and destroyed per session; the EKS skeleton includes an AWS Budgets notification. |
-| **Tests** | 24 unit tests, all passing when run on 2026-12-24: 14 in `aiops/tests`, 10 in `mcp/tests`. GitHub Actions runs both suites on every push to `main` and on pull requests ([ci.yml](.github/workflows/ci.yml)). |
-| **Security** | Only Grafana is public, as an anonymous Viewer. Prometheus, Alertmanager, aiops and the Kubernetes API stay inside the host; SSH is limited to one /32. `aiops` treats alert text as untrusted and never executes anything. The MCP server is read-only (`GET` on two Prometheus query paths), carries no credentials and caps query size. |
-| **Limits** | PromQL thresholds are not verified under real traffic. P3 (EKS) is validated only, never planned or applied; P4 and P5 are not built. |
-
-## Why this way
-
-- **Plain manifests instead of kube-prometheus-stack on AWS.** On a 2 GiB host the full chart pushed the node into swap (about 73% iowait, restarts, Helm timeouts). The lighter manifests leave about 700 MiB free. Details under "Run P2 on AWS".
-- **Same rules in both places.** `deploy.sh` converts the PrometheusRule from `local/manifests/rules.yaml` into a plain rule file, so alerts and the dashboard match between kind and EC2.
-- **Small public surface.** Caddy proxies only Grafana; everything else listens on the host and admin access is an SSH tunnel.
-- **Deterministic first, LLM optional.** The default `aiops` summariser is rule-based and works offline. An LLM provider hook exists but cannot change the recommended action.
-- **Disposable expensive parts.** The always-on piece is one small instance; EKS is Terraform that is meant to be destroyed after each session.
-
-## About this repo
-
-This repository is the umbrella. It reuses my other repositories instead of copying them:
-
-| Repo | Used for |
-|---|---|
-| `platform-lab` | kind + Terraform + GHCR deploy pattern, Terraform-driven rollback script, an Azure ACR module. The demo app here follows its build/deploy approach in spirit. |
-| `llm-serving-loadlab` | LLM serving load tests (TTFT, latency, tokens/s). Planned basis for the P4 experiments. |
-| `llm-prod-readiness-kit`, `redteam-check` | LLM tracing/eval/safety and red-team checks; relevant to how `aiops` treats untrusted text. |
-| `gcp-mlops-capstone` | End-to-end MLOps on GCP, for comparison with the AWS track. |
-| `devops-mlops-labs` | Break-fix troubleshooting labs. |
-
-## Status
-
-| Phase | State |
-|---|---|
-| P1 local | Built and verified end to end on kind (see "Verification"). |
-| P2 always on | Running on AWS EC2 since 2026-11-05: public Grafana endpoint (read-only). Verified end to end. Diagram at the top. |
-| P3 to P5 | Not built. |
 
 ## Architecture (P1, runs on a laptop)
 
@@ -134,7 +153,8 @@ Why not kube-prometheus-stack here: the AWS Free plan allows only small instance
 on a 2 GiB t4g.small the full chart (operator, kube-state-metrics, Grafana sidecars) pushed the
 node into swap: about 73% iowait, CoreDNS and the operator restarting 15+ times, Helm timing
 out. I replaced the host (`terraform apply -replace`) and moved to the lighter manifests;
-the node now runs with about 700 MiB available and almost no swap in use.
+the node then ran with about 700 MiB available and almost no swap in use (576 MiB available on
+2026-12-24).
 
 ## aiops
 
