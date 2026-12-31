@@ -54,7 +54,6 @@ This repository is the umbrella. It reuses my other repositories instead of copy
 | `llm-serving-loadlab` | LLM serving load tests (TTFT, latency, tokens/s). Planned basis for the P4 experiments. |
 | `llm-prod-readiness-kit`, `redteam-check` | LLM tracing/eval/safety and red-team checks; relevant to how `aiops` treats untrusted text. |
 | `gcp-mlops-capstone` | End-to-end MLOps on GCP, for comparison with the AWS track. |
-| `devops-mlops-labs` | Break-fix troubleshooting labs. |
 
 ## Status
 
