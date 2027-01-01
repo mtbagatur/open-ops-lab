@@ -169,7 +169,7 @@ the Grafana panel "Noise reduction ratio" is `1 - incidents_total / alerts_recei
 
 ```bash
 cd aiops && python -m venv .venv && .venv/bin/pip install pytest && .venv/bin/pytest   # 14 tests
-cd mcp && pip install -r requirements-dev.txt && python -m pytest tests                # 10 tests, run from mcp/
+cd ../mcp && python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest tests   # 10 tests, run from mcp/
 ```
 
 ## AWS skeleton
