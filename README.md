@@ -168,8 +168,8 @@ the Grafana panel "Noise reduction ratio" is `1 - incidents_total / alerts_recei
   recommended action. See [aiops/SECURITY.md](aiops/SECURITY.md).
 
 ```bash
-cd aiops && python -m venv .venv && .venv/bin/pip install pytest && .venv/bin/pytest   # 14 tests
-cd ../mcp && python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest tests   # 10 tests, run from mcp/
+cd aiops && python3 -m venv .venv && .venv/bin/pip install pytest && .venv/bin/pytest   # 14 tests
+cd ../mcp && python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest tests   # 10 tests, run from mcp/
 ```
 
 ## AWS skeleton
@@ -218,7 +218,7 @@ The server is read-only by design: its only HTTP operation is `GET` to the `quer
 Requires Python 3.10 or newer. Install the MCP SDK and run the server from a clone:
 
 ```sh
-python -m venv .venv
+python3 -m venv .venv
 . .venv/bin/activate
 pip install -r mcp/requirements.txt
 python mcp/server.py
