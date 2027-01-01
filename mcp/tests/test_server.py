@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -39,3 +40,14 @@ def test_rejects_unknown_api_route():
 
     with pytest.raises(ValueError):
         server._prometheus_get("admin/tsdb/delete_series", {})
+
+
+def test_server_starts_and_registers_both_tools(monkeypatch):
+    from mcp.server.fastmcp import FastMCP
+
+    import server
+
+    started = []
+    monkeypatch.setattr(FastMCP, "run", lambda self, *args, **kwargs: started.append(self))
+    server.main()
+    assert [tool.name for tool in asyncio.run(started[0].list_tools())] == ["instant_query", "range_query"]
